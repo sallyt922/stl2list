@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>STL to Scratch TXT</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f4ed;color:#123532;font:16px/1.5 system-ui,sans-serif}main{max-width:910px;margin:6vh auto;padding:0 24px}header{display:flex;align-items:center;gap:10px;font-size:13px;letter-spacing:2px;font-weight:750}header svg{width:34px}h1{font-size:clamp(32px,5vw,52px);letter-spacing:-.05em;line-height:1.1;margin:26px 0 12px}p{margin:0 0 20px;color:#47605b}section{display:grid;grid-template-columns:1fr 1fr;overflow:hidden;border-radius:22px;background:white;box-shadow:0 4px 22px #233c3610}article{padding:28px;min-width:0}figure{margin:0;display:grid;align-content:center;background:#103839;color:#b4ecd6;text-align:center;position:relative;min-height:285px}canvas{width:100%;touch-action:none;cursor:grab}figcaption{font-size:13px;padding:0 10px 16px}button,select{font:inherit;border-radius:9px;cursor:pointer}button{display:block;width:100%;font-weight:650;border:0;background:#126b52;color:white;padding:13px 16px}button:hover{background:#0a533e}button:disabled{background:#e6ece9;color:#62756d;cursor:default}#choose{background:#e2f1e8;color:#115746;border:1px dashed #629480}#choose:hover{background:#d1e9db}#name{margin:8px 0 18px;font-size:14px;overflow-wrap:anywhere}label{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:12px 0;font-size:14px}select{border:1px solid #cdd9d3;padding:7px;background:white;color:#153e36;max-width:72%}#status{font-size:14px;margin:16px 0;min-height:42px}h2{font-size:22px;margin:26px 0 10px}ol{padding-left:22px;margin:0 0 20px}li{padding:3px 0 3px 5px}li::marker{color:#126b52;font-weight:bold}small{color:#47605b}.err{color:#a73924}@media(max-width:680px){section{grid-template-columns:1fr}main{margin:24px auto}canvas{max-height:245px;object-fit:contain}figure{min-height:0}}
+</style>
+<main><header><svg viewBox="0 0 36 30" fill="#13765d"><path d="M1 27 15 3 22 15 17 23 14 17 8 27Z"/><path d="M17 27 26 11 35 27Z" fill="#5dad88"/></svg>3D DRAGON GAME</header>
+<h1>STL to Scratch TXT</h1><p>Turn a 3D model into terrain for your dragon. Your file stays on this device.</p>
+<section><article>
+<input type="file" id="file" accept=".stl,.STL,model/stl" hidden>
+<button id="choose">Choose an STL file</button><p id="name">Binary or ASCII STL</p>
+<label>Up axis <select id="axis"><option value="z">Z (usual STL)</option><option value="y">Y</option><option value="x">X</option></select></label>
+<label>Detail <select id="detail"><option value="1000">Up to 1,000 triangles</option><option value="400">Up to 400 triangles</option><option value="2500">Up to 2,500 triangles</option><option value="0">Original mesh</option></select></label>
+<p id="status" role="status">Choose a model to preview it. Smaller meshes play more smoothly in Scratch.</p>
+<button id="save" disabled>Download TXT</button>
+</article><figure><canvas width="800" height="560" aria-label="Model preview"></canvas><figcaption id="caption">Example terrain</figcaption></figure></section>
+<h2>Load your model in Scratch</h2>
+<ol><li>Open the dragon game in the Scratch editor. Press <b>L</b> to show the <b>STL TXT</b> list if it’s hidden.</li><li>Right-click inside the list, choose <b>Import</b> and select your downloaded TXT.</li><li>Click the <b>green flag</b> to load the model. Repeat these steps to replace it.</li></ol>
+<p><b>Fly</b> with W and S, aim with the arrow keys, and use E and Q to climb and descend. Space fires. M toggles the map.</p>
+<small>Each TXT line contains one vertex. Three lines make a triangle. Reducing detail merges nearby vertices and may remove thin features. Choose Original mesh for an exact conversion of a small model.</small>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');
+let model=null,result=[],fileName='',angle=.45,drag=null,preview=[],serial=0;
+function parseSTL(buf){
+ const view=new DataView(buf),n=buf.byteLength>=84?view.getUint32(80,true):0;
+ let a;
+ if(n>0 && 84+50*n<=buf.byteLength && (84+50*n===buf.byteLength||!/^\s*solid/i.test(new TextDecoder().decode(buf.slice(0,80))))){
+ a=new Float64Array(n*9);
+ for(let i=0;i<n;i++)for(let j=0;j<9;j++)a[i*9+j]=view.getFloat32(96+50*i+4*j,true);
+ }else{
+ const txt=new TextDecoder().decode(buf),verts=[];
+ for(const hit of txt.matchAll(/\bvertex\s+(\S+)\s+(\S+)\s+(\S+)/gi))verts.push(Number(hit[1]),Number(hit[2]),Number(hit[3]));
+ a=Float64Array.from(verts);
+ }
+ if(!a.length||a.length%9||!a.every(x=>Number.isFinite(x)&&Math.abs(x)<1e30))throw Error('No complete STL triangles found. Choose the original STL file.');
+ return a;
+}
+function bounds(a){
+ const lo=[Infinity,Infinity,Infinity],hi=lo.map(x=>-x);
+ for(let i=0;i<a.length;i++){let j=i%3;lo[j]=Math.min(lo[j],a[i]);hi[j]=Math.max(hi[j],a[i])}
+ const size=Math.max(...hi.map((v,j)=>v-lo[j]));
+ if(!(size>0))throw Error('All the vertices are at the same point.');
+ return {lo,size,mid:lo.map((v,j)=>(v+hi[j])/2)};
+}
+function reduceMesh(a,limit){
+ if(!limit||a.length<=limit*9)return a;
+ const {lo,size}=bounds(a);
+ function cluster(n){
+ const cells=new Map(),idx=new Int32Array(a.length/3),pts=[],d=n+1;
+ for(let i=0;i<a.length;i+=3){
+ let k=0;for(let j=0;j<3;j++)k=k*d+Math.round((a[i+j]-lo[j])*n/size);
+ let id=cells.get(k);
+ if(id===undefined){id=pts.length;cells.set(k,id);pts.push([0,0,0,0])}
+ idx[i/3]=id;const p=pts[id];for(let j=0;j<3;j++)p[j]+=a[i+j];p[3]++;
+ }
+ const out=[],seen=new Set();
+ for(let i=0;i<idx.length;i+=3){
+ let x=idx[i],y=idx[i+1],z=idx[i+2];if(x===y||x===z||y===z)continue;
+ const key=[x,y,z].sort((a,b)=>a-b).join('/');if(seen.has(key))continue;seen.add(key);
+ for(const id of [x,y,z]){const p=pts[id];for(let j=0;j<3;j++)out.push(p[j]/p[3])}
+ if(out.length>limit*9)break;
+ }
+ return out;
+ }
+ let low=1,high=128,best=[];
+ while(low<=high){const m=(low+high)>>1,a2=cluster(m);if(a2.length<=limit*9){if(a2.length>best.length)best=a2;low=m+1}else high=m-1}
+ if(!best.length)throw Error('This mesh is too thin to simplify. Try Original mesh.');
+ return best;
+}
+function setPreview(a){
+ const {mid,size}=bounds(a);preview=[];
+ for(let i=0;i<a.length;i+=9*Math.max(1,Math.ceil(a.length/90000))){
+ const f=[];for(let j=0;j<9;j++)f.push((a[i+j]-mid[j%3])/size);preview.push(f);
+ }draw();
+}
+function draw(){
+ const c=Math.cos(angle),s=Math.sin(angle),faces=[];
+ ctx.clearRect(0,0,800,560);
+ for(const f of preview){
+ let p=[],depth=0;
+ for(let j=0;j<9;j+=3){
+ const x=f[j]*c-f[j+1]*s,y=f[j]*s+f[j+1]*c,z=f[j+2];
+ p.push([x,y*.43+z*.903,y*.903-z*.43]);depth+=p.at(-1)[2];
+ }
+ let [a,b,d]=p,u=b.map((v,i)=>v-a[i]),v=d.map((x,i)=>x-a[i]);
+ const nx=u[1]*v[2]-u[2]*v[1],ny=u[2]*v[0]-u[0]*v[2],nz=u[0]*v[1]-u[1]*v[0];
+ const light=Math.abs((-.45*nx+.73*ny-.51*nz)/(Math.hypot(nx,ny,nz)||1));
+ faces.push([depth,p,light]);
+ }
+ faces.sort((a,b)=>b[0]-a[0]);
+ for(const [,p,l] of faces){ctx.fillStyle=ctx.strokeStyle='hsl('+(173-26*l)+' 46% '+(29+49*l)+'%)';ctx.beginPath();for(let [x,y] of p)ctx.lineTo(400+430*x,280-420*y);ctx.closePath();ctx.fill();ctx.stroke()}
+}
+function error(e){$('status').textContent=e.message;$('status').className='err';$('save').disabled=true;preview=[];draw();$('caption').textContent='No preview'}
+function convert(){
+ if(!model)return;
+ try{
+ const a=reduceMesh(model,Number($('detail').value)),axis=$('axis').value;
+ result=[];
+ for(let i=0;i<a.length;i+=3){let x=a[i],y=a[i+1],z=a[i+2];result.push(...(axis==='y'?[x,-z,y]:axis==='x'?[y,z,x]:[x,y,z]))}
+ setPreview(result);
+ let n=result.length/9;
+ $('status').className='';$('status').textContent=(n===model.length/9?'':(model.length/9).toLocaleString()+' reduced to ')+n.toLocaleString()+' triangles. '+(n>66666?'Too many for this Scratch list. Reduce detail.':n>2500?'May run slowly in Scratch.':'Ready to import.');
+ $('caption').textContent='Drag to rotate the preview';$('save').disabled=n>66666;
+ }catch(e){error(e)}
+}
+$('choose').onclick=()=>$('file').click();
+$('file').onchange=async e=>{
+ const file=e.target.files[0];if(!file)return;const id=++serial;
+ model=null;$('save').disabled=true;$('name').textContent=file.name;$('status').textContent='Reading geometry…';
+ try{const buf=await file.arrayBuffer();if(id!==serial)return;model=parseSTL(buf);fileName=file.name.replace(/\.stl$/i,'');convert()}catch(e){error(e)}
+};
+$('axis').onchange=$('detail').onchange=convert;
+$('save').onclick=()=>{
+ const rows=[];for(let i=0;i<result.length;i+=3)rows.push('vertex '+result.slice(i,i+3).join(' '));
+ const url=URL.createObjectURL(new Blob([rows.join('\n')],{type:'text/plain;charset=utf-8'})),link=document.createElement('a');
+ link.download=fileName+'.txt';link.href=url;link.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+};
+canvas.onpointerdown=e=>{drag=e.clientX;canvas.setPointerCapture(e.pointerId)};
+canvas.onpointermove=e=>{if(drag!==null){angle+=(e.clientX-drag)*.014;drag=e.clientX;draw()}};
+canvas.onlostpointercapture=()=>drag=null;
+const demo=[];
+function hill(i,j){return [i,j,Math.max(0,3.7-Math.hypot(i+1,j)*.94,2.7-Math.hypot(i-2,j-1))+.12*Math.cos(i*3+j*5)]}
+for(let i=-4;i<4;i++)for(let j=-4;j<4;j++){let a=hill(i,j),b=hill(i+1,j),c=hill(i+1,j+1),d=hill(i,j+1);demo.push(...a,...b,...c,...a,...c,...d)}
+setPreview(demo);
+</script></html>
